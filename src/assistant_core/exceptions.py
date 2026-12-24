@@ -8,3 +8,21 @@ class TaskNotFoundError(AssistantCoreError):
 
 class InvalidTaskOperationError(AssistantCoreError):
     """Raised when task operation is not allowed."""
+
+
+class InvalidNoteOperationError(AssistantCoreError):
+    """Raised when a note operation has invalid input."""
+
+
+class NoteNotFoundError(AssistantCoreError):
+    """Raised when the requested note does not exist."""
+
+
+class NoteRevisionConflictError(AssistantCoreError):
+    """Raised when a write targets a stale note revision."""
+
+    def __init__(self, note_id: str, expected_revision: int, actual_revision: int) -> None:
+        self.note_id = note_id
+        self.expected_revision = expected_revision
+        self.actual_revision = actual_revision
+        super().__init__(f"Note {note_id}: expected revision {expected_revision}, found {actual_revision}")

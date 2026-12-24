@@ -54,8 +54,31 @@ overdue = core.tasks.list(TaskQuery(due=TaskDueFilter.OVERDUE, today=today, sort
 
 Адаптер реализует `EventScheduleRepository.load_schedule(start, end)` и возвращает один согласованный `EventSchedule` с отдельными событиями, сегментами серий и исключениями. Интерфейс репозитория задач находится в `assistant_core.ports.task_repository`. Клиенты импортируют модели и `EventsApi` из `assistant_core`, а правила для операций записи находятся в `assistant_core.domain.event_changes` и `assistant_core.domain.categories`.
 
+### Заметки
+
+`create_assistant_core()` предоставляет `NotesApi` как `core.notes`. По умолчанию фабрика создаёт отдельный `MemoryNoteRepository` для каждого экземпляра. Постоянное хранилище передаётся параметром `note_repository` и реализует публичный порт `NoteRepository`.
+
+```python
+from assistant_core import NoteQuery, NoteSort, create_assistant_core
+
+notes = create_assistant_core(category_exists={7}.__contains__).notes
+draft = notes.create()
+saved = notes.update(draft.id, title="Планы", body="# Сегодня\n\n- Прочитать главу\n",
+                     expected_revision=draft.revision)
+assigned = notes.change_category(saved.id, 7, expected_revision=saved.revision)
+pinned = notes.set_pinned(assigned.id, True, expected_revision=assigned.revision)
+found = notes.list(NoteQuery(text="главу", category_ids={7}, sort=NoteSort.TITLE))
+```
+
+- `Note` представляет неизменяемый снимок с UUID, заголовком, Markdown-текстом в `body`, необязательной категорией, признаком закрепления, датами создания и изменения и ревизией. Ревизия начинается с `1`. Пустые заголовок и текст допустимы. Markdown сохраняется как исходная строка, включая пробелы и переводы строк.
+- `notes.get(id)` читает заметку. `notes.update(id, expected_revision=..., title=..., body=...)` обновляет переданные поля. `None` сохраняет прежнее значение, пустая строка очищает поле. `notes.delete(id, expected_revision=...)` удаляет одну заметку и возвращает её последний снимок.
+- `notes.list(NoteQuery(...))` ищет подстроку без учёта регистра в заголовке и исходном тексте. `category_ids` задаёт набор категорий, `include_uncategorized=True` добавляет заметки без категории. Если набор опущен при `include_uncategorized=True`, выбираются только заметки без категории. По умолчанию все заметки сортируются по дате изменения от новых к старым. Доступны сортировки по дате создания, изменения и названию. Закреплённые заметки всегда идут первыми. Равные ключи упорядочиваются по ID.
+- `change_category(id, None, expected_revision=...)` снимает назначение, а `set_pinned(id, False, expected_revision=...)` открепляет заметку. Назначение категории использует тот же `category_exists(id)`, что и задачи. При удалении записи общего справочника клиент вызывает `notes.clear_category(category_id)` в своей транзакции. Метод снимает назначения, обновляет даты изменения и увеличивает ревизии связанных заметок, сохраняя их текст и закрепление.
+
+Клиент передаёт ревизию прочитанного снимка при каждом изменении или удалении отдельной заметки. При сохранении порт атомарно сравнивает ожидаемую ревизию с текущей, записывает новую версию с увеличенной ревизией и возвращает сохранённый снимок. При несовпадении возникает `NoteRevisionConflictError` с полями `note_id`, `expected_revision` и `actual_revision`. При отсутствующей записи возникает `NoteNotFoundError`. Клиент может сохранить локальный черновик, прочитать актуальную заметку и предложить пользователю разрешить конфликт.
+
 ## Версии и сборка
 
 Версия хранится в `pyproject.toml`. Используйте SemVer. Пока пакет в серии `0.x`, PATCH предназначен для совместимых исправлений, MINOR для расширений API. Если несовместимое изменение неизбежно, выделите его отдельным MINOR с инструкцией перехода. После стабилизации API несовместимые изменения требуют MAJOR.
 
-Версия `0.3.0` добавляет сроки, категории и выборки задач. Для проверки установки соберите wheel командой `python -m pip wheel --no-deps --wheel-dir dist .` и установите его в чистое окружение. Команда сборки создаёт артефакт в `dist/`.
+Версия `0.4.0` добавляет заметки и атомарное сохранение по ожидаемой ревизии. Для проверки установки соберите wheel командой `python -m pip wheel --no-deps --wheel-dir dist .` и установите его в чистое окружение. Команда сборки создаёт артефакт в `dist/`.

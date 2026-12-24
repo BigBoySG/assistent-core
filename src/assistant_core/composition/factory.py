@@ -1,13 +1,16 @@
 from collections.abc import Callable
 
 from assistant_core.application.api.events_api import EventsApi
+from assistant_core.application.api.notes_api import NotesApi
 from assistant_core.application.api.tasks_api import TasksApi
 from assistant_core.application.services.task_service import TaskService
 from assistant_core.core import AssistantCore
+from assistant_core.infrastructure.persistence.memory.memory_note_repository import MemoryNoteRepository
 from assistant_core.infrastructure.persistence.memory.memory_task_repository import (
     MemoryTaskRepository,
 )
 from assistant_core.ports.event_schedule_repository import EventScheduleRepository
+from assistant_core.ports.note_repository import NoteRepository
 from assistant_core.ports.task_repository import TaskRepository
 
 
@@ -16,10 +19,14 @@ def create_assistant_core(
     task_repository: TaskRepository | None = None,
     event_repository: EventScheduleRepository | None = None,
     category_exists: Callable[[int], bool] | None = None,
+    note_repository: NoteRepository | None = None,
 ) -> AssistantCore:
     if task_repository is None:
         task_repository = MemoryTaskRepository()
     task_service = TaskService(task_repository=task_repository, category_exists=category_exists)
     task_api = TasksApi(task_service=task_service)
     event_api = EventsApi(event_repository) if event_repository is not None else None
-    return AssistantCore(tasks=task_api, events=event_api)
+    if note_repository is None:
+        note_repository = MemoryNoteRepository()
+    notes_api = NotesApi(note_repository, category_exists=category_exists)
+    return AssistantCore(tasks=task_api, events=event_api, notes=notes_api)
