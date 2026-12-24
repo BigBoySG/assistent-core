@@ -1,24 +1,35 @@
+from collections.abc import Callable
+from datetime import date
+
+from assistant_core.domain.categories import validate_task_category
 from assistant_core.domain.entities.task import Task
-from assistant_core.domain.enums import TaskPriority
+from assistant_core.domain.enums import TaskPriority, TaskStatus
+from assistant_core.domain.task_query import TaskQuery
 from assistant_core.exceptions import TaskNotFoundError
 from assistant_core.ports.task_repository import TaskRepository
 
 
 class TaskService:
-    def __init__(self, task_repository: TaskRepository) -> None:
+    def __init__(self, task_repository: TaskRepository, *,
+                 category_exists: Callable[[int], bool] | None = None) -> None:
         self._task_repository = task_repository
+        self._category_exists = category_exists
 
     def create_task(self,
                     title: str,
                     description: str | None = None,
-                    priority: TaskPriority = TaskPriority.MEDIUM) -> Task:
+                    priority: TaskPriority = TaskPriority.MEDIUM, *,
+                    due_date: date | None = None, category_id: int | None = None) -> Task:
 
         task = Task(
             title=title,
             description=description,
-            priority=priority
+            priority=priority,
+            due_date=due_date,
+            category_id=category_id,
         )
 
+        validate_task_category(category_id, self._category_exists)
         self._task_repository.save(task)
 
         return task
@@ -36,6 +47,13 @@ class TaskService:
 
     def get_active_tasks(self) -> list[Task]:
         return self._task_repository.get_list_active()
+
+    def list_tasks(self, query: TaskQuery) -> list[Task]:
+        if query.due is not None or query.status == TaskStatus.ACTIVE:
+            candidates = self.get_active_tasks()
+        else:
+            candidates = self.get_all_tasks()
+        return query.select(candidates)
 
     def delete_task(self, task_id: str) -> Task:
         task = self._task_repository.delete_by_id(task_id)
@@ -94,5 +112,18 @@ class TaskService:
         task.change_priority(new_priority)
         self._task_repository.save(task)
 
+        return task
+
+    def change_task_due_date(self, task_id: str, due_date: date | None) -> Task:
+        task = self.get_task(task_id)
+        task.change_due_date(due_date)
+        self._task_repository.save(task)
+        return task
+
+    def change_task_category(self, task_id: str, category_id: int | None) -> Task:
+        task = self.get_task(task_id)
+        validate_task_category(category_id, self._category_exists)
+        task.change_category(category_id)
+        self._task_repository.save(task)
         return task
 

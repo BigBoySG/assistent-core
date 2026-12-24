@@ -1,9 +1,25 @@
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from uuid import uuid4
 
+from assistant_core.domain.categories import validate_task_category_id
 from assistant_core.domain.enums import TaskPriority, TaskStatus
 from assistant_core.exceptions import InvalidTaskOperationError
+
+
+def _validate_date(value: date, name: str) -> None:
+    if not isinstance(value, date) or isinstance(value, datetime):
+        raise InvalidTaskOperationError(f"{name} must be a calendar date")
+
+
+def _validate_due_date(due_date: date | None) -> None:
+    if due_date is not None:
+        _validate_date(due_date, "Task due date")
+
+
+def is_task_overdue(status: TaskStatus, due_date: date | None, today: date) -> bool:
+    _validate_date(today, "Today")
+    return status == TaskStatus.ACTIVE and due_date is not None and due_date < today
 
 
 @dataclass
@@ -16,6 +32,8 @@ class Task:
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     completed_at: datetime | None = None
     updated_at: datetime | None = None
+    due_date: date | None = None
+    category_id: int | None = None
 
     def __post_init__(self) -> None:
         if self.title.strip() == "":
@@ -34,6 +52,9 @@ class Task:
 
         if not isinstance(self.priority, TaskPriority):
             raise InvalidTaskOperationError("Task priority must be of type TaskPriority")
+
+        _validate_due_date(self.due_date)
+        validate_task_category_id(self.category_id)
 
     def _touch(self) -> None:
         self.updated_at = datetime.now(timezone.utc)
@@ -90,3 +111,18 @@ class Task:
             raise InvalidTaskOperationError("Task priority must be of type TaskPriority")
         self._touch()
         self.priority = new_priority
+
+    def change_due_date(self, due_date: date | None) -> None:
+        self._ensure_editable()
+        _validate_due_date(due_date)
+        self.due_date = due_date
+        self._touch()
+
+    def change_category(self, category_id: int | None) -> None:
+        self._ensure_editable()
+        validate_task_category_id(category_id)
+        self.category_id = category_id
+        self._touch()
+
+    def is_overdue(self, today: date) -> bool:
+        return is_task_overdue(self.status, self.due_date, today)
