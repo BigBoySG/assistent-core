@@ -13,7 +13,7 @@ class ObjectKind(StrEnum):
 
 @dataclass(frozen=True, order=True, slots=True)
 class ObjectRef:
-    """Stable identity within a storage scope, ordered by scope, kind and ID."""
+    """Stable identity within a namespace, ordered by scope, kind and ID."""
 
     scope_id: str
     kind: ObjectKind

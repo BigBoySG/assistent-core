@@ -36,3 +36,7 @@ class MemoryLinkRepository:
     def delete_for(self, ref: ObjectRef) -> None:
         with self._lock:
             self._links = {link for link in self._links if ref not in (link.left, link.right)}
+
+    def snapshot(self) -> frozenset[Link]:
+        with self._lock:
+            return frozenset(self._links)

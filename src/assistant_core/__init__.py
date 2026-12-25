@@ -1,10 +1,15 @@
+from assistant_core.application.api.collaboration_api import CollaborationApi
 from assistant_core.application.api.events_api import EventsApi
 from assistant_core.application.api.links_api import LinksApi
 from assistant_core.application.api.notes_api import NotesApi
+from assistant_core.application.api.shared_tasks_api import SharedTaskPage, SharedTasksApi
 from assistant_core.application.api.tasks_api import TasksApi
 from assistant_core.application.dto.task_dto import TaskDTO
 from assistant_core.composition.factory import create_assistant_core
 from assistant_core.domain.categories import Category, CategoryInput
+from assistant_core.domain.collaboration import (
+    AccessPolicy, Assignment, Invitation, InvitationNotice, InvitationState, Permission, Role, SharedTask,
+)
 from assistant_core.domain.entities.note import Note
 from assistant_core.domain.entities.task import Task
 from assistant_core.domain.enums import TaskPriority, TaskStatus
@@ -19,9 +24,18 @@ from assistant_core.exceptions import (
     InvalidLinkOperationError, InvalidNoteOperationError, LinkTargetNotFoundError, NoteNotFoundError,
     NoteRevisionConflictError,
 )
+from assistant_core.exceptions import (
+    CollaborationError, CollaborationForbiddenError, CollaborationNotFoundError,
+    InvalidCollaborationOperationError, SharedTaskRevisionConflictError,
+)
+from assistant_core.infrastructure.persistence.memory.memory_collaboration_store import MemoryCollaborationStore
 from assistant_core.infrastructure.persistence.memory.memory_link_repository import MemoryLinkRepository
 from assistant_core.infrastructure.persistence.memory.memory_note_repository import MemoryNoteRepository
 from assistant_core.infrastructure.persistence.memory.memory_object_resolver import MemoryObjectResolver
+from assistant_core.ports.collaboration import (
+    AccountAccess, CollaborationRepository, CollaborationSession, CollaborationStore, PersonalTaskSnapshot,
+    PrivateLinkStore, SharedTaskRepository, TaskPromotionRepository,
+)
 from assistant_core.ports.event_schedule_repository import EventScheduleRepository
 from assistant_core.ports.link_repository import LinkRepository
 from assistant_core.ports.note_repository import NoteRepository
@@ -70,4 +84,29 @@ __all__ = [
     "MemoryObjectResolver",
     "InvalidLinkOperationError",
     "LinkTargetNotFoundError",
+    "SharedTask",
+    "AccessPolicy",
+    "Assignment",
+    "Invitation",
+    "InvitationNotice",
+    "InvitationState",
+    "Permission",
+    "Role",
+    "SharedTaskPage",
+    "SharedTasksApi",
+    "CollaborationApi",
+    "SharedTaskRepository",
+    "CollaborationRepository",
+    "CollaborationStore",
+    "CollaborationSession",
+    "AccountAccess",
+    "PersonalTaskSnapshot",
+    "TaskPromotionRepository",
+    "PrivateLinkStore",
+    "MemoryCollaborationStore",
+    "CollaborationError",
+    "CollaborationForbiddenError",
+    "CollaborationNotFoundError",
+    "InvalidCollaborationOperationError",
+    "SharedTaskRevisionConflictError",
 ]

@@ -1,8 +1,10 @@
 from collections.abc import Callable
 
+from assistant_core.application.api.collaboration_api import CollaborationApi
 from assistant_core.application.api.events_api import EventsApi
 from assistant_core.application.api.links_api import LinksApi
 from assistant_core.application.api.notes_api import NotesApi
+from assistant_core.application.api.shared_tasks_api import SharedTasksApi
 from assistant_core.application.api.tasks_api import TasksApi
 from assistant_core.application.services.task_service import TaskService
 from assistant_core.core import AssistantCore
@@ -10,6 +12,7 @@ from assistant_core.infrastructure.persistence.memory.memory_note_repository imp
 from assistant_core.infrastructure.persistence.memory.memory_task_repository import (
     MemoryTaskRepository,
 )
+from assistant_core.ports.collaboration import CollaborationStore
 from assistant_core.ports.event_schedule_repository import EventScheduleRepository
 from assistant_core.ports.link_repository import LinkRepository
 from assistant_core.ports.note_repository import NoteRepository
@@ -25,6 +28,8 @@ def create_assistant_core(
     note_repository: NoteRepository | None = None,
     link_repository: LinkRepository | None = None,
     object_resolver: ObjectResolver | None = None,
+    collaboration_store: CollaborationStore | None = None,
+    shared_category_exists: Callable[[int], bool] | None = None,
 ) -> AssistantCore:
     if (link_repository is None) != (object_resolver is None):
         raise ValueError("Link repository and object resolver must be configured together")
@@ -39,4 +44,9 @@ def create_assistant_core(
     if note_repository is None:
         note_repository = MemoryNoteRepository()
     notes_api = NotesApi(note_repository, category_exists=category_exists)
-    return AssistantCore(tasks=task_api, events=event_api, notes=notes_api, links=links_api)
+    shared_tasks = collaboration = None
+    if collaboration_store is not None:
+        shared_tasks = SharedTasksApi(collaboration_store, category_exists=shared_category_exists)
+        collaboration = CollaborationApi(collaboration_store)
+    return AssistantCore(tasks=task_api, events=event_api, notes=notes_api, links=links_api,
+                         shared_tasks=shared_tasks, collaboration=collaboration)

@@ -34,3 +34,26 @@ class InvalidLinkOperationError(AssistantCoreError):
 
 class LinkTargetNotFoundError(AssistantCoreError):
     """Raised when a link endpoint is absent or unavailable to the caller."""
+
+
+class CollaborationError(AssistantCoreError):
+    """Base exception for shared-object operations."""
+
+
+class CollaborationNotFoundError(CollaborationError):
+    """The object or invitation is absent or invisible to the caller."""
+
+
+class CollaborationForbiddenError(CollaborationError):
+    """The caller cannot perform the operation."""
+
+
+class InvalidCollaborationOperationError(CollaborationError):
+    """The requested change violates a collaboration rule."""
+
+
+class SharedTaskRevisionConflictError(CollaborationError):
+    def __init__(self, expected_revision: int, actual_revision: int) -> None:
+        self.expected_revision = expected_revision
+        self.actual_revision = actual_revision
+        super().__init__(f"Expected revision {expected_revision}, found {actual_revision}")
