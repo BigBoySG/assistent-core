@@ -1,4 +1,5 @@
 from assistant_core.application.api.events_api import EventsApi
+from assistant_core.application.api.links_api import LinksApi
 from assistant_core.application.api.notes_api import NotesApi
 from assistant_core.application.api.tasks_api import TasksApi
 from assistant_core.application.dto.task_dto import TaskDTO
@@ -10,13 +11,21 @@ from assistant_core.domain.enums import TaskPriority, TaskStatus
 from assistant_core.domain.events import (
     Event, EventException, EventInput, EventRecord, EventSchedule, UpcomingOptions,
 )
+from assistant_core.domain.links import Link, LinkPage, ObjectKind, ObjectRef
 from assistant_core.domain.note_query import NoteQuery, NoteSort
 from assistant_core.domain.recurrence import Recurrence
 from assistant_core.domain.task_query import TaskDueFilter, TaskQuery, TaskSort
-from assistant_core.exceptions import InvalidNoteOperationError, NoteNotFoundError, NoteRevisionConflictError
+from assistant_core.exceptions import (
+    InvalidLinkOperationError, InvalidNoteOperationError, LinkTargetNotFoundError, NoteNotFoundError,
+    NoteRevisionConflictError,
+)
+from assistant_core.infrastructure.persistence.memory.memory_link_repository import MemoryLinkRepository
 from assistant_core.infrastructure.persistence.memory.memory_note_repository import MemoryNoteRepository
+from assistant_core.infrastructure.persistence.memory.memory_object_resolver import MemoryObjectResolver
 from assistant_core.ports.event_schedule_repository import EventScheduleRepository
+from assistant_core.ports.link_repository import LinkRepository
 from assistant_core.ports.note_repository import NoteRepository
+from assistant_core.ports.object_resolver import ObjectResolver
 from assistant_core.ports.task_repository import TaskRepository
 
 __all__ = [
@@ -50,4 +59,15 @@ __all__ = [
     "InvalidNoteOperationError",
     "NoteNotFoundError",
     "NoteRevisionConflictError",
+    "ObjectKind",
+    "ObjectRef",
+    "Link",
+    "LinkPage",
+    "LinksApi",
+    "LinkRepository",
+    "ObjectResolver",
+    "MemoryLinkRepository",
+    "MemoryObjectResolver",
+    "InvalidLinkOperationError",
+    "LinkTargetNotFoundError",
 ]

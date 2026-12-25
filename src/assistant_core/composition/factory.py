@@ -1,6 +1,7 @@
 from collections.abc import Callable
 
 from assistant_core.application.api.events_api import EventsApi
+from assistant_core.application.api.links_api import LinksApi
 from assistant_core.application.api.notes_api import NotesApi
 from assistant_core.application.api.tasks_api import TasksApi
 from assistant_core.application.services.task_service import TaskService
@@ -10,7 +11,9 @@ from assistant_core.infrastructure.persistence.memory.memory_task_repository imp
     MemoryTaskRepository,
 )
 from assistant_core.ports.event_schedule_repository import EventScheduleRepository
+from assistant_core.ports.link_repository import LinkRepository
 from assistant_core.ports.note_repository import NoteRepository
+from assistant_core.ports.object_resolver import ObjectResolver
 from assistant_core.ports.task_repository import TaskRepository
 
 
@@ -20,7 +23,14 @@ def create_assistant_core(
     event_repository: EventScheduleRepository | None = None,
     category_exists: Callable[[int], bool] | None = None,
     note_repository: NoteRepository | None = None,
+    link_repository: LinkRepository | None = None,
+    object_resolver: ObjectResolver | None = None,
 ) -> AssistantCore:
+    if (link_repository is None) != (object_resolver is None):
+        raise ValueError("Link repository and object resolver must be configured together")
+    links_api = None
+    if link_repository is not None and object_resolver is not None:
+        links_api = LinksApi(link_repository, object_resolver)
     if task_repository is None:
         task_repository = MemoryTaskRepository()
     task_service = TaskService(task_repository=task_repository, category_exists=category_exists)
@@ -29,4 +39,4 @@ def create_assistant_core(
     if note_repository is None:
         note_repository = MemoryNoteRepository()
     notes_api = NotesApi(note_repository, category_exists=category_exists)
-    return AssistantCore(tasks=task_api, events=event_api, notes=notes_api)
+    return AssistantCore(tasks=task_api, events=event_api, notes=notes_api, links=links_api)

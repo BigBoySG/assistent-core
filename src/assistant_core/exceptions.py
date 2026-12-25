@@ -26,3 +26,11 @@ class NoteRevisionConflictError(AssistantCoreError):
         self.expected_revision = expected_revision
         self.actual_revision = actual_revision
         super().__init__(f"Note {note_id}: expected revision {expected_revision}, found {actual_revision}")
+
+
+class InvalidLinkOperationError(AssistantCoreError):
+    """Raised for an invalid reference, link pair or page request."""
+
+
+class LinkTargetNotFoundError(AssistantCoreError):
+    """Raised when a link endpoint is absent or unavailable to the caller."""
