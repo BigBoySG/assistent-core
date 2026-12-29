@@ -7,6 +7,7 @@ from assistant_core.domain.collaboration import AccessPolicy, Invitation, Shared
 from assistant_core.domain.entities.task import Task
 from assistant_core.domain.links import ObjectRef
 from assistant_core.ports.link_repository import LinkRepository
+from assistant_core.ports.groups import GrantedObjectRepository, GroupRepository, ObjectGrantRepository
 from assistant_core.ports.object_resolver import ObjectResolver
 
 
@@ -72,6 +73,9 @@ class CollaborationSession:
     accounts: AccountAccess
     promotion: TaskPromotionRepository | None = None
     private_links: PrivateLinkStore | None = None
+    groups: GroupRepository | None = None
+    grants: ObjectGrantRepository | None = None
+    granted_objects: GrantedObjectRepository | None = None
 
 
 class CollaborationStore(Protocol):

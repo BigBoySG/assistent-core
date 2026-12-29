@@ -2,8 +2,10 @@ from collections.abc import Callable
 
 from assistant_core.application.api.collaboration_api import CollaborationApi
 from assistant_core.application.api.events_api import EventsApi
+from assistant_core.application.api.groups_api import GroupsApi
 from assistant_core.application.api.links_api import LinksApi
 from assistant_core.application.api.notes_api import NotesApi
+from assistant_core.application.api.object_grants_api import ObjectGrantsApi
 from assistant_core.application.api.shared_tasks_api import SharedTasksApi
 from assistant_core.application.api.tasks_api import TasksApi
 from assistant_core.application.services.task_service import TaskService
@@ -44,9 +46,12 @@ def create_assistant_core(
     if note_repository is None:
         note_repository = MemoryNoteRepository()
     notes_api = NotesApi(note_repository, category_exists=category_exists)
-    shared_tasks = collaboration = None
+    shared_tasks = collaboration = groups = object_grants = None
     if collaboration_store is not None:
         shared_tasks = SharedTasksApi(collaboration_store, category_exists=shared_category_exists)
         collaboration = CollaborationApi(collaboration_store)
+        groups = GroupsApi(collaboration_store)
+        object_grants = ObjectGrantsApi(collaboration_store)
     return AssistantCore(tasks=task_api, events=event_api, notes=notes_api, links=links_api,
-                         shared_tasks=shared_tasks, collaboration=collaboration)
+                         shared_tasks=shared_tasks, collaboration=collaboration,
+                         groups=groups, object_grants=object_grants)

@@ -27,6 +27,11 @@ _PERMISSIONS = {
     Role.EDITOR: frozenset({Permission.VIEW, Permission.EDIT, Permission.PRIVATE_LINKS}),
     Role.VIEWER: frozenset({Permission.VIEW, Permission.PRIVATE_LINKS}),
 }
+_ROLE_ORDER = {None: 0, Role.VIEWER: 1, Role.EDITOR: 2, Role.OWNER: 3}
+
+
+def strongest_role(left: Role | None, right: Role | None) -> Role | None:
+    return left if _ROLE_ORDER[left] >= _ROLE_ORDER[right] else right
 
 
 class InvitationState(StrEnum):
@@ -48,22 +53,42 @@ class AccessPolicy:
     owner_id: str
     members: tuple[tuple[str, Role], ...] = ()
     assignments: frozenset[Assignment] = frozenset()
+    group_roles: tuple[tuple[str, Role], ...] = ()
 
     def __post_init__(self) -> None:
         roles = dict(self.members)
+        group_roles = dict(self.group_roles)
         if (not self.owner_id or self.owner_id in roles or len(roles) != len(self.members)
+                or len(group_roles) != len(self.group_roles)
                 or any(not account or not isinstance(role, Role) or role == Role.OWNER
-                       for account, role in self.members)):
+                       for account, role in (*self.members, *self.group_roles))):
             raise InvalidCollaborationOperationError("Access policy requires exactly one owner and unique members")
         if any(self.role_of(item.account_id) is None for item in self.assignments):
             raise InvalidCollaborationOperationError("Assignees must be accepted participants")
         object.__setattr__(self, "members", tuple(sorted(roles.items())))
+        object.__setattr__(self, "group_roles", tuple(sorted(group_roles.items())))
         object.__setattr__(self, "assignments", frozenset(self.assignments))
 
     def role_of(self, actor_id: str) -> Role | None:
+        return strongest_role(self.direct_role_of(actor_id), dict(self.group_roles).get(actor_id))
+
+    def direct_role_of(self, actor_id: str) -> Role | None:
         if actor_id == self.owner_id:
             return Role.OWNER
         return dict(self.members).get(actor_id)
+
+    @property
+    def effective_members(self) -> tuple[tuple[str, Role], ...]:
+        roles = dict(self.members)
+        for account, role in self.group_roles:
+            if account != self.owner_id:
+                roles[account] = strongest_role(role, roles.get(account))
+        return tuple(sorted(roles.items()))
+
+    def with_group_roles(self, roles: tuple[tuple[str, Role], ...]) -> "AccessPolicy":
+        participants = {self.owner_id} | dict(self.members).keys() | dict(roles).keys()
+        return replace(self, group_roles=roles, assignments=frozenset(
+            item for item in self.assignments if item.account_id in participants))
 
     def allows(self, actor_id: str, permission: Permission) -> bool:
         return permission in _PERMISSIONS.get(self.role_of(actor_id), ())
@@ -77,13 +102,14 @@ class AccessPolicy:
         if account_id == self.owner_id:
             raise InvalidCollaborationOperationError("Transfer ownership before leaving")
         return replace(self, members=tuple(item for item in self.members if item[0] != account_id),
+                       group_roles=tuple(item for item in self.group_roles if item[0] != account_id),
                        assignments=self.assignments - {Assignment(account_id)})
 
     def transfer_to(self, account_id: str) -> "AccessPolicy":
         roles = dict(self.members)
-        if account_id not in roles:
+        if account_id == self.owner_id or self.role_of(account_id) is None:
             raise InvalidCollaborationOperationError("New owner must be an accepted participant")
-        del roles[account_id]
+        roles.pop(account_id, None)
         roles[self.owner_id] = Role.EDITOR
         return replace(self, owner_id=account_id, members=tuple(sorted(roles.items())))
 

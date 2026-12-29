@@ -9,6 +9,7 @@ class ObjectKind(StrEnum):
     NOTE = "note"
     EVENT = "event"
     EVENT_SERIES = "event_series"
+    FILE = "file"
 
 
 @dataclass(frozen=True, order=True, slots=True)

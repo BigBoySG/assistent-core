@@ -165,6 +165,9 @@ class SharedTasksApi:
             check_revision(expected_revision, task.revision)
             if session.private_links is not None:
                 session.private_links.delete_for(ref)
+            if session.grants is not None:
+                for grant in session.grants.grants_for_object(ref):
+                    session.grants.delete_grant(ref, grant.membership_id)
             session.collaboration.delete_policy(ref)
             session.tasks.delete(ref, expected_revision=expected_revision)
 

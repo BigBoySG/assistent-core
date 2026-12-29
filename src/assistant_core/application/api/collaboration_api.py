@@ -38,7 +38,7 @@ class CollaborationApi:
             policy = require_policy(session, actor_id, ref, Permission.MANAGE)
             check_revision(expected_revision, require_task(session, ref).revision)
             _member_role(role)
-            if policy.role_of(recipient_id) is not None or not session.accounts.is_active(recipient_id):
+            if policy.direct_role_of(recipient_id) is not None or not session.accounts.is_active(recipient_id):
                 raise InvalidCollaborationOperationError("Recipient cannot be invited")
             now = self._clock()
             pending = session.collaboration.find_pending(ref, recipient_id)
@@ -91,8 +91,8 @@ class CollaborationApi:
                 raise InvalidCollaborationOperationError("Invitation is no longer authorized")
             require_active(session, invitation.inviter_id)
             task = require_task(session, invitation.ref)
-            if policy.role_of(actor_id) is not None:
-                raise InvalidCollaborationOperationError("Recipient already has access")
+            if policy.direct_role_of(actor_id) is not None:
+                raise InvalidCollaborationOperationError("Recipient already has individual access")
             save_policy_change(session, task, policy, policy.with_role(actor_id, invitation.role))
             session.collaboration.save_invitation(invitation.close(InvitationState.ACCEPTED))
             return require_task(session, task.ref)
@@ -121,7 +121,7 @@ class CollaborationApi:
             policy = require_policy(session, actor_id, ref, Permission.MANAGE)
             task = require_task(session, ref)
             check_revision(expected_revision, task.revision)
-            if policy.role_of(member_id) not in (Role.VIEWER, Role.EDITOR):
+            if policy.direct_role_of(member_id) not in (Role.VIEWER, Role.EDITOR):
                 raise InvalidCollaborationOperationError("Expected an accepted non-owner participant")
             return save_policy_change(session, task, policy, policy.with_role(member_id, role))
 
@@ -159,6 +159,10 @@ class CollaborationApi:
             raise InvalidCollaborationOperationError("Transfer ownership before leaving")
         task = require_task(session, policy.ref)
         check_revision(expected_revision, task.revision)
+        if session.grants is not None:
+            for grant in session.grants.grants_for_object(policy.ref):
+                if grant.account_id == member_id:
+                    session.grants.delete_grant(policy.ref, grant.membership_id)
         save_policy_change(session, task, policy, policy.without_member(member_id))
         if session.private_links is not None:
             session.private_links.delete_for(policy.ref, actor_id=member_id)

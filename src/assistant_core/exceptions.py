@@ -52,6 +52,13 @@ class InvalidCollaborationOperationError(CollaborationError):
     """The requested change violates a collaboration rule."""
 
 
+class GroupRevisionConflictError(CollaborationError):
+    def __init__(self, expected_revision: int, actual_revision: int) -> None:
+        self.expected_revision = expected_revision
+        self.actual_revision = actual_revision
+        super().__init__(f"Expected group or invitation revision {expected_revision}, found {actual_revision}")
+
+
 class SharedTaskRevisionConflictError(CollaborationError):
     def __init__(self, expected_revision: int, actual_revision: int) -> None:
         self.expected_revision = expected_revision

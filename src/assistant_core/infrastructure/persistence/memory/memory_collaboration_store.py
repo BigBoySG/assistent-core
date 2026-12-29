@@ -5,9 +5,10 @@ from threading import RLock
 from assistant_core.application.api.shared_tasks_api import check_revision
 from assistant_core.domain.collaboration import AccessPolicy, Invitation, InvitationState, SharedTask
 from assistant_core.domain.entities.task import Task
-from assistant_core.domain.links import ObjectRef
+from assistant_core.domain.links import ObjectKind, ObjectRef
 from assistant_core.exceptions import CollaborationNotFoundError, InvalidCollaborationOperationError
 from assistant_core.infrastructure.persistence.memory.memory_link_repository import MemoryLinkRepository
+from assistant_core.infrastructure.persistence.memory.memory_groups import MemoryGroupRepository, MemoryObjectGrantRepository
 from assistant_core.infrastructure.persistence.memory.memory_object_resolver import MemoryObjectResolver
 from assistant_core.ports.collaboration import CollaborationSession, PersonalTaskSnapshot
 
@@ -24,18 +25,23 @@ class MemoryCollaborationStore:
         self._personal: dict[tuple[str, ObjectRef], PersonalTaskSnapshot] = {}
         self._objects: dict[str, set[ObjectRef]] = {}
         self._links: dict[str, MemoryLinkRepository] = {}
+        self._groups = MemoryGroupRepository()
+        self._grants = MemoryObjectGrantRepository()
+        self._revisions: dict[ObjectRef, int] = {}
 
     @contextmanager
     def transaction(self, *, write: bool = False):
         with self._lock:
             if write:
                 data = deepcopy((self._tasks, self._policies, self._invitations, self._personal, self._objects))
+                group_data = deepcopy((self._groups, self._grants, self._revisions))
                 links = {actor: repo.snapshot() for actor, repo in self._links.items()}
             try:
-                yield CollaborationSession(self, self, self, self, self)
+                yield CollaborationSession(self, self, self, self, self, self._groups, self._grants, self)
             except BaseException:
                 if write:
                     self._tasks, self._policies, self._invitations, self._personal, self._objects = data
+                    self._groups, self._grants, self._revisions = group_data
                     self._links.clear()
                     for actor, edges in links.items():
                         repo = self.repository_for(actor)
@@ -88,6 +94,25 @@ class MemoryCollaborationStore:
     def delete_policy(self, ref: ObjectRef) -> None:
         self._policies.pop(ref, None)
         self._invitations = {key: item for key, item in self._invitations.items() if item.ref != ref}
+
+    def register_shared_object(self, ref: ObjectRef, owner_id: str) -> None:
+        """Register a non-task shared object for testing the generic revision port."""
+        with self._lock:
+            if (ref.kind == ObjectKind.TASK or ref in self._policies or not self.is_active(owner_id)
+                    or any(ref in refs for refs in self._objects.values())):
+                raise InvalidCollaborationOperationError("Object cannot be registered as shared")
+            self.save_policy(AccessPolicy(ref, owner_id))
+            self._revisions[ref] = 1
+
+    def revision_of(self, ref: ObjectRef) -> int | None:
+        return self._revisions.get(ref)
+
+    def bump_revision(self, ref: ObjectRef, *, expected_revision: int) -> None:
+        revision = self.revision_of(ref)
+        if revision is None:
+            raise CollaborationNotFoundError("Shared object not found")
+        check_revision(expected_revision, revision)
+        self._revisions[ref] = revision + 1
 
     def get_invitation(self, invitation_id: str) -> Invitation | None:
         return self._invitations.get(invitation_id)
