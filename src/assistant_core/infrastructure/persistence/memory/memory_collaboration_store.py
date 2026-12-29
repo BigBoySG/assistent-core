@@ -2,10 +2,11 @@ from contextlib import contextmanager
 from copy import deepcopy
 from threading import RLock
 
-from assistant_core.application.api.shared_tasks_api import check_revision
+from assistant_core.application.object_access import check_revision, reconcile_access
 from assistant_core.domain.collaboration import AccessPolicy, Invitation, InvitationState, SharedTask
 from assistant_core.domain.entities.task import Task
 from assistant_core.domain.links import ObjectKind, ObjectRef
+from assistant_core.domain.shared_objects import LinkedAccessRule, SharedEvent, SharedNote, SharedObject
 from assistant_core.exceptions import CollaborationNotFoundError, InvalidCollaborationOperationError
 from assistant_core.infrastructure.persistence.memory.memory_link_repository import MemoryLinkRepository
 from assistant_core.infrastructure.persistence.memory.memory_groups import MemoryGroupRepository, MemoryObjectGrantRepository
@@ -28,6 +29,9 @@ class MemoryCollaborationStore:
         self._groups = MemoryGroupRepository()
         self._grants = MemoryObjectGrantRepository()
         self._revisions: dict[ObjectRef, int] = {}
+        self._shared_objects: dict[ObjectRef, SharedObject] = {}
+        self._personal_objects: dict[ObjectRef, SharedNote | SharedEvent] = {}
+        self._rules: dict[tuple[ObjectRef, ObjectRef], LinkedAccessRule] = {}
 
     @contextmanager
     def transaction(self, *, write: bool = False):
@@ -35,13 +39,16 @@ class MemoryCollaborationStore:
             if write:
                 data = deepcopy((self._tasks, self._policies, self._invitations, self._personal, self._objects))
                 group_data = deepcopy((self._groups, self._grants, self._revisions))
+                object_data = deepcopy((self._shared_objects, self._personal_objects, self._rules, self._active))
                 links = {actor: repo.snapshot() for actor, repo in self._links.items()}
             try:
-                yield CollaborationSession(self, self, self, self, self, self._groups, self._grants, self)
+                yield CollaborationSession(self, self, self, self, self, self._groups, self._grants, self,
+                                           objects=self, object_promotion=self, linked_access=self)
             except BaseException:
                 if write:
                     self._tasks, self._policies, self._invitations, self._personal, self._objects = data
                     self._groups, self._grants, self._revisions = group_data
+                    self._shared_objects, self._personal_objects, self._rules, self._active = object_data
                     self._links.clear()
                     for actor, edges in links.items():
                         repo = self.repository_for(actor)
@@ -50,11 +57,12 @@ class MemoryCollaborationStore:
                 raise
 
     def set_active(self, account_id: str, active: bool = True) -> None:
-        with self._lock:
+        with self.transaction(write=True) as session:
             if active:
                 self._active.add(account_id)
             else:
                 self._active.discard(account_id)
+            reconcile_access(session)
 
     def is_active(self, account_id: str) -> bool:
         return account_id in self._active
@@ -103,6 +111,59 @@ class MemoryCollaborationStore:
                 raise InvalidCollaborationOperationError("Object cannot be registered as shared")
             self.save_policy(AccessPolicy(ref, owner_id))
             self._revisions[ref] = 1
+
+    def get_object(self, ref: ObjectRef) -> SharedObject | None:
+        return deepcopy(self._shared_objects.get(ref))
+
+    def list_objects(self, kind: ObjectKind) -> list[SharedObject]:
+        return [deepcopy(value) for ref, value in self._shared_objects.items() if ref.kind == kind]
+
+    def insert_object(self, value: SharedObject) -> None:
+        if (value.ref in self._policies or value.ref in self._shared_objects
+                or value.ref in self._personal_objects):
+            raise InvalidCollaborationOperationError("Object identity already exists")
+        self._shared_objects[value.ref] = deepcopy(value)
+
+    def _check_object(self, ref: ObjectRef, revision: int) -> None:
+        current = self._shared_objects.get(ref)
+        if current is None:
+            raise CollaborationNotFoundError("Shared object not found")
+        check_revision(revision, current.revision)
+
+    def replace_object(self, value: SharedObject, *, expected_revision: int) -> None:
+        self._check_object(value.ref, expected_revision)
+        self._shared_objects[value.ref] = deepcopy(value)
+
+    def delete_object(self, ref: ObjectRef, *, expected_revision: int) -> None:
+        self._check_object(ref, expected_revision)
+        del self._shared_objects[ref]
+
+    def register_personal_snapshot(self, snapshot: SharedNote | SharedEvent) -> None:
+        """Seed an owned import candidate, including its legacy reference and revision."""
+        with self._lock:
+            if snapshot.ref in self._personal_objects or snapshot.ref in self._policies:
+                raise InvalidCollaborationOperationError("Object identity already exists")
+            self._personal_objects[snapshot.ref] = deepcopy(snapshot)
+
+    def load_personal_object(self, actor_id: str, ref: ObjectRef) -> SharedNote | SharedEvent | None:
+        snapshot = self._personal_objects.get(ref)
+        return deepcopy(snapshot) if snapshot is not None and snapshot.created_by == actor_id else None
+
+    def finish_object_promotion(self, actor_id: str, ref: ObjectRef, *, expected_revision: int) -> None:
+        snapshot = self.load_personal_object(actor_id, ref)
+        if snapshot is None:
+            raise CollaborationNotFoundError("Personal object not found")
+        check_revision(expected_revision, snapshot.revision)
+        del self._personal_objects[ref]
+
+    def list_rules(self) -> tuple[LinkedAccessRule, ...]:
+        return tuple(self._rules.values())
+
+    def save_rule(self, rule: LinkedAccessRule) -> None:
+        self._rules[rule.source, rule.target] = rule
+
+    def delete_rule(self, source: ObjectRef, target: ObjectRef) -> None:
+        self._rules.pop((source, target), None)
 
     def revision_of(self, ref: ObjectRef) -> int | None:
         return self._revisions.get(ref)
@@ -154,6 +215,7 @@ class MemoryCollaborationStore:
 
     def personal_resolver_for(self, actor_id: str) -> MemoryObjectResolver:
         refs = {ref for owner, ref in self._personal if owner == actor_id}
+        refs.update(ref for ref, snapshot in self._personal_objects.items() if snapshot.created_by == actor_id)
         return MemoryObjectResolver(refs | self._objects.get(actor_id, set()))
 
     def delete_for(self, ref: ObjectRef, *, actor_id: str | None = None) -> None:

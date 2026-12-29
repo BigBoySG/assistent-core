@@ -10,6 +10,7 @@ class ObjectKind(StrEnum):
     EVENT = "event"
     EVENT_SERIES = "event_series"
     FILE = "file"
+    CALENDAR = "calendar"
 
 
 @dataclass(frozen=True, order=True, slots=True)

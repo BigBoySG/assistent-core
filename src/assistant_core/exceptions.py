@@ -64,3 +64,7 @@ class SharedTaskRevisionConflictError(CollaborationError):
         self.expected_revision = expected_revision
         self.actual_revision = actual_revision
         super().__init__(f"Expected revision {expected_revision}, found {actual_revision}")
+
+
+class AccessPreviewConflictError(CollaborationError):
+    """The confirmed set of objects, recipients or permissions is stale."""

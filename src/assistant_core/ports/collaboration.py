@@ -9,6 +9,7 @@ from assistant_core.domain.links import ObjectRef
 from assistant_core.ports.link_repository import LinkRepository
 from assistant_core.ports.groups import GrantedObjectRepository, GroupRepository, ObjectGrantRepository
 from assistant_core.ports.object_resolver import ObjectResolver
+from assistant_core.ports.shared_objects import LinkedAccessRepository, PersonalObjectPromotion, SharedObjectRepository
 
 
 class AccountAccess(Protocol):
@@ -76,6 +77,9 @@ class CollaborationSession:
     groups: GroupRepository | None = None
     grants: ObjectGrantRepository | None = None
     granted_objects: GrantedObjectRepository | None = None
+    objects: SharedObjectRepository | None = None
+    object_promotion: PersonalObjectPromotion | None = None
+    linked_access: LinkedAccessRepository | None = None
 
 
 class CollaborationStore(Protocol):

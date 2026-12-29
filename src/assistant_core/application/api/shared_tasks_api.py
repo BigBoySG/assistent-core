@@ -1,6 +1,9 @@
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 
+from assistant_core.application.object_access import (
+    check_revision, delete_access, reconcile_access, require_active, require_policy, require_task, save_access,
+)
 from assistant_core.domain.categories import validate_task_category
 from assistant_core.domain.collaboration import AccessPolicy, Assignment, Permission, SharedTask
 from assistant_core.domain.entities.task import Task
@@ -8,48 +11,14 @@ from assistant_core.domain.enums import TaskStatus
 from assistant_core.domain.links import ObjectKind, ObjectRef
 from assistant_core.domain.task_query import TaskQuery
 from assistant_core.exceptions import (
-    CollaborationForbiddenError, CollaborationNotFoundError, InvalidCollaborationOperationError,
-    SharedTaskRevisionConflictError,
+    CollaborationNotFoundError, InvalidCollaborationOperationError,
 )
 from assistant_core.ports.collaboration import CollaborationSession, CollaborationStore
 
 
-def require_active(session: CollaborationSession, actor_id: str) -> None:
-    if not session.accounts.is_active(actor_id):
-        raise CollaborationForbiddenError("Planner access is unavailable")
-
-
-def require_policy(session: CollaborationSession, actor_id: str, ref: ObjectRef,
-                   permission: Permission) -> AccessPolicy:
-    require_active(session, actor_id)
-    policy = session.collaboration.get_policy(ref)
-    if policy is None or policy.role_of(actor_id) is None:
-        raise CollaborationNotFoundError("Shared object not found")
-    if not policy.allows(actor_id, permission):
-        raise CollaborationForbiddenError("Insufficient role")
-    return policy
-
-
-def require_task(session: CollaborationSession, ref: ObjectRef) -> SharedTask:
-    task = session.tasks.get(ref)
-    if task is None:
-        raise CollaborationNotFoundError("Shared task not found")
-    return task
-
-
-def check_revision(expected: int, actual: int) -> None:
-    if type(expected) is not int or expected < 1:
-        raise InvalidCollaborationOperationError("Expected revision must be a positive integer")
-    if expected != actual:
-        raise SharedTaskRevisionConflictError(expected, actual)
-
-
 def save_policy_change(session: CollaborationSession, task: SharedTask,
                        before: AccessPolicy, after: AccessPolicy) -> AccessPolicy:
-    if after != before:
-        session.tasks.replace(replace(task, revision=task.revision + 1), expected_revision=task.revision)
-        session.collaboration.save_policy(after)
-    return after
+    return save_access(session, before, after, revision=task.revision)
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,13 +132,9 @@ class SharedTasksApi:
             require_policy(session, actor_id, ref, Permission.DELETE)
             task = require_task(session, ref)
             check_revision(expected_revision, task.revision)
-            if session.private_links is not None:
-                session.private_links.delete_for(ref)
-            if session.grants is not None:
-                for grant in session.grants.grants_for_object(ref):
-                    session.grants.delete_grant(ref, grant.membership_id)
-            session.collaboration.delete_policy(ref)
+            delete_access(session, ref)
             session.tasks.delete(ref, expected_revision=expected_revision)
+            reconcile_access(session)
 
     def promote(self, actor_id: str, ref: ObjectRef, *, expected_revision: int,
                 shared_category_id: int | None = None) -> SharedTask:

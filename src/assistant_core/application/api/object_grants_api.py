@@ -2,12 +2,12 @@ from collections import defaultdict
 from collections.abc import Collection, Iterable
 from dataclasses import replace
 
-from assistant_core.application.api.shared_tasks_api import (
-    check_revision, require_policy, require_task,
+from assistant_core.application.object_access import (
+    check_revision, require_policy, revision_of, save_access,
 )
 from assistant_core.domain.collaboration import Permission, Role, strongest_role
 from assistant_core.domain.groups import Group, GroupMembership, ObjectGrant
-from assistant_core.domain.links import ObjectKind, ObjectRef
+from assistant_core.domain.links import ObjectRef
 from assistant_core.exceptions import (
     CollaborationForbiddenError, CollaborationNotFoundError, GroupRevisionConflictError,
     InvalidCollaborationOperationError,
@@ -35,19 +35,10 @@ def check_group_revision(expected: int, actual: int) -> None:
         raise GroupRevisionConflictError(expected, actual)
 
 
-def object_revision(session: CollaborationSession, ref: ObjectRef) -> int:
-    if ref.kind == ObjectKind.TASK:
-        return require_task(session, ref).revision
-    revision = session.granted_objects.revision_of(ref) if session.granted_objects is not None else None
-    if revision is None:
-        raise CollaborationNotFoundError("Shared object not found")
-    return revision
-
-
 def sync_grants(session: CollaborationSession, ref: ObjectRef, *, expected_revision: int) -> None:
     """Rebuild the policy projection and commit one revision for this object's source changes."""
     _, grants = group_ports(session)
-    revision = object_revision(session, ref)
+    revision = revision_of(session, ref)
     check_revision(expected_revision, revision)
     policy = session.collaboration.get_policy(ref)
     if policy is None:
@@ -55,17 +46,7 @@ def sync_grants(session: CollaborationSession, ref: ObjectRef, *, expected_revis
     roles: dict[str, Role] = {}
     for grant in grants.grants_for_object(ref):
         roles[grant.account_id] = strongest_role(grant.role, roles.get(grant.account_id))
-    after = policy.with_group_roles(tuple(roles.items()))
-    if ref.kind == ObjectKind.TASK:
-        task = require_task(session, ref)
-        session.tasks.replace(replace(task, revision=revision + 1), expected_revision=revision)
-    else:
-        session.granted_objects.bump_revision(ref, expected_revision=revision)
-    session.collaboration.save_policy(after)
-    if session.private_links is not None:
-        for account, _ in policy.group_roles:
-            if after.role_of(account) is None:
-                session.private_links.delete_for(ref, actor_id=account)
+    save_access(session, policy, policy.with_group_roles(tuple(roles.items())), revision=revision, force=True)
 
 
 def remove_group_grants(session: CollaborationSession, grants: Iterable[ObjectGrant]) -> None:
@@ -75,7 +56,7 @@ def remove_group_grants(session: CollaborationSession, grants: Iterable[ObjectGr
     for grant in grants:
         by_object[grant.ref].append(grant)
     for ref, removed in by_object.items():
-        revision = object_revision(session, ref)
+        revision = revision_of(session, ref)
         for grant in removed:
             repository.delete_grant(ref, grant.membership_id)
         sync_grants(session, ref, expected_revision=revision)
@@ -104,7 +85,7 @@ class ObjectGrantsApi:
     def list_for(self, actor_id: str, ref: ObjectRef) -> tuple[ObjectGrant, ...]:
         with self._store.transaction() as session:
             require_policy(session, actor_id, ref, Permission.MANAGE)
-            object_revision(session, ref)
+            revision_of(session, ref)
             _, grants = group_ports(session)
             return tuple(sorted(grants.grants_for_object(ref), key=lambda item: (item.group_id, item.account_id)))
 
@@ -118,7 +99,7 @@ class ObjectGrantsApi:
             require_policy(session, actor_id, ref, Permission.MANAGE)
             members = eligible_members(session, group_id, actor_id)
             check_group_revision(expected_group_revision, require_group(session, group_id).revision)
-            check_revision(expected_object_revision, object_revision(session, ref))
+            check_revision(expected_object_revision, revision_of(session, ref))
             selected = set(members) if account_ids is None else _selected_accounts(account_ids)
             if selected - members.keys():
                 raise InvalidCollaborationOperationError("All recipients must be active group members")
@@ -133,13 +114,36 @@ class ObjectGrantsApi:
                 sync_grants(session, ref, expected_revision=expected_object_revision)
             return result
 
+    def change_role(self, actor_id: str, ref: ObjectRef, group_id: str, membership_id: str, role: Role, *,
+                    expected_group_revision: int, expected_object_revision: int) -> ObjectGrant:
+        """Change an existing source under the object owner's authority."""
+        if not isinstance(role, Role) or role == Role.OWNER:
+            raise InvalidCollaborationOperationError("Group grants require editor or viewer role")
+        with self._store.transaction(write=True) as session:
+            require_policy(session, actor_id, ref, Permission.MANAGE)
+            check_group_revision(expected_group_revision, require_group(session, group_id).revision)
+            check_revision(expected_object_revision, revision_of(session, ref))
+            groups, grants = group_ports(session)
+            source = next((item for item in grants.grants_for_object(ref)
+                           if item.group_id == group_id and item.membership_id == membership_id), None)
+            if source is None or not any(member.id == membership_id and member.account_id == source.account_id
+                                         and session.accounts.is_active(member.account_id)
+                                         for member in groups.members_of(group_id)):
+                raise CollaborationNotFoundError("Active group grant not found")
+            if source.role == role:
+                return source
+            updated = replace(source, role=role)
+            grants.save_grant(updated)
+            sync_grants(session, ref, expected_revision=expected_object_revision)
+            return updated
+
     def revoke(self, actor_id: str, ref: ObjectRef, group_id: str, *, expected_group_revision: int,
                expected_object_revision: int, account_ids: Collection[str] | None = None) -> tuple[ObjectGrant, ...]:
         """Revoke this group's sources only, even when the object owner has left the group."""
         with self._store.transaction(write=True) as session:
             require_policy(session, actor_id, ref, Permission.MANAGE)
             check_group_revision(expected_group_revision, require_group(session, group_id).revision)
-            check_revision(expected_object_revision, object_revision(session, ref))
+            check_revision(expected_object_revision, revision_of(session, ref))
             _, grants = group_ports(session)
             selected = None if account_ids is None else _selected_accounts(account_ids)
             removed = tuple(item for item in grants.grants_for_object(ref)

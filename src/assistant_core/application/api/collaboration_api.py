@@ -3,8 +3,8 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 from assistant_core.application.api.links_api import LinksApi
-from assistant_core.application.api.shared_tasks_api import (
-    check_revision, require_active, require_policy, require_task, save_policy_change,
+from assistant_core.application.object_access import (
+    check_revision, reconcile_access, require_active, require_policy, require_task, revision_of, save_access,
 )
 from assistant_core.domain.collaboration import (
     AccessPolicy, Invitation, InvitationNotice, InvitationState, Permission, Role, SharedTask,
@@ -36,7 +36,7 @@ class CollaborationApi:
                expected_revision: int, expires_at: datetime | None = None) -> Invitation:
         with self._store.transaction(write=True) as session:
             policy = require_policy(session, actor_id, ref, Permission.MANAGE)
-            check_revision(expected_revision, require_task(session, ref).revision)
+            check_revision(expected_revision, revision_of(session, ref))
             _member_role(role)
             if policy.direct_role_of(recipient_id) is not None or not session.accounts.is_active(recipient_id):
                 raise InvalidCollaborationOperationError("Recipient cannot be invited")
@@ -59,24 +59,39 @@ class CollaborationApi:
             return invitation
 
     def list_invitations(self, actor_id: str) -> tuple[InvitationNotice, ...]:
+        return self.list_object_invitations(actor_id, kind=ObjectKind.TASK)
+
+    def list_object_invitations(self, actor_id: str, *, kind: ObjectKind) -> tuple[InvitationNotice, ...]:
         with self._store.transaction() as session:
             require_active(session, actor_id)
             now = self._clock()
-            invitations = session.collaboration.invitations_for(actor_id)
+            invitations = (item for item in session.collaboration.invitations_for(actor_id)
+                           if item.ref.kind == kind)
             return tuple(InvitationNotice.from_invitation(item.at(now))
                          for item in sorted(invitations, key=lambda item: (item.expires_at, item.id)))
 
     def respond(self, actor_id: str, invitation_id: str, *, accept: bool,
                 expected_revision: int) -> SharedTask | InvitationNotice:
+        return self._respond(actor_id, invitation_id, accept=accept, expected_revision=expected_revision,
+                             task_only=True)
+
+    def respond_object(self, actor_id: str, invitation_id: str, *, accept: bool,
+                       expected_revision: int) -> ObjectRef | InvitationNotice:
+        """Return the object reference only after successfully accepting an invitation."""
+        return self._respond(actor_id, invitation_id, accept=accept, expected_revision=expected_revision,
+                             task_only=False)
+
+    def _respond(self, actor_id, invitation_id, *, accept, expected_revision, task_only):
         with self._store.transaction(write=True) as session:
             require_active(session, actor_id)
             invitation = session.collaboration.get_invitation(invitation_id)
-            if invitation is None or invitation.recipient_id != actor_id:
+            if (invitation is None or invitation.recipient_id != actor_id or
+                    (task_only and invitation.ref.kind != ObjectKind.TASK)):
                 raise CollaborationNotFoundError("Invitation not found")
             invitation = invitation.at(self._clock())
             if accept and invitation.state == InvitationState.ACCEPTED:
                 require_policy(session, actor_id, invitation.ref, Permission.VIEW)
-                return require_task(session, invitation.ref)
+                return require_task(session, invitation.ref) if task_only else invitation.ref
             if not accept and invitation.state == InvitationState.DECLINED:
                 return InvitationNotice.from_invitation(invitation)
             if invitation.state != InvitationState.PENDING:
@@ -90,12 +105,12 @@ class CollaborationApi:
             if policy is None or policy.owner_id != invitation.inviter_id:
                 raise InvalidCollaborationOperationError("Invitation is no longer authorized")
             require_active(session, invitation.inviter_id)
-            task = require_task(session, invitation.ref)
+            revision = revision_of(session, invitation.ref)
             if policy.direct_role_of(actor_id) is not None:
                 raise InvalidCollaborationOperationError("Recipient already has individual access")
-            save_policy_change(session, task, policy, policy.with_role(actor_id, invitation.role))
+            save_access(session, policy, policy.with_role(actor_id, invitation.role), revision=revision)
             session.collaboration.save_invitation(invitation.close(InvitationState.ACCEPTED))
-            return require_task(session, task.ref)
+            return require_task(session, invitation.ref) if task_only else invitation.ref
 
     def withdraw_invitation(self, actor_id: str, invitation_id: str, *, expected_revision: int) -> Invitation:
         with self._store.transaction(write=True) as session:
@@ -119,28 +134,38 @@ class CollaborationApi:
         _member_role(role)
         with self._store.transaction(write=True) as session:
             policy = require_policy(session, actor_id, ref, Permission.MANAGE)
-            task = require_task(session, ref)
-            check_revision(expected_revision, task.revision)
+            check_revision(expected_revision, revision_of(session, ref))
             if policy.direct_role_of(member_id) not in (Role.VIEWER, Role.EDITOR):
                 raise InvalidCollaborationOperationError("Expected an accepted non-owner participant")
-            return save_policy_change(session, task, policy, policy.with_role(member_id, role))
+            return save_access(session, policy, policy.with_role(member_id, role), revision=expected_revision)
 
     def transfer_ownership(self, actor_id: str, ref: ObjectRef, new_owner_id: str, *,
                            expected_revision: int) -> AccessPolicy:
         with self._store.transaction(write=True) as session:
             policy = require_policy(session, actor_id, ref, Permission.MANAGE)
-            task = require_task(session, ref)
-            check_revision(expected_revision, task.revision)
+            check_revision(expected_revision, revision_of(session, ref))
             if new_owner_id == actor_id:
                 return policy
             if policy.role_of(new_owner_id) is None or not session.accounts.is_active(new_owner_id):
                 raise InvalidCollaborationOperationError("New owner must be an eligible participant")
-            return save_policy_change(session, task, policy, policy.transfer_to(new_owner_id))
+            return save_access(session, policy, policy.transfer_to(new_owner_id), revision=expected_revision)
 
     def revoke_access(self, actor_id: str, ref: ObjectRef, member_id: str, *, expected_revision: int) -> bool:
         with self._store.transaction(write=True) as session:
             policy = require_policy(session, actor_id, ref, Permission.MANAGE)
             return self._remove_member(session, policy, member_id, expected_revision)
+
+    def revoke_direct(self, actor_id: str, ref: ObjectRef, member_id: str, *, expected_revision: int) -> bool:
+        with self._store.transaction(write=True) as session:
+            policy = require_policy(session, actor_id, ref, Permission.MANAGE)
+            check_revision(expected_revision, revision_of(session, ref))
+            if member_id == policy.owner_id:
+                raise InvalidCollaborationOperationError("Transfer ownership before removing the owner")
+            members = tuple(item for item in policy.members if item[0] != member_id)
+            if members == policy.members:
+                return False
+            save_access(session, policy, policy.with_sources(members=members), revision=expected_revision)
+            return True
 
     def leave(self, actor_id: str, ref: ObjectRef, *, expected_revision: int) -> bool:
         with self._store.transaction(write=True) as session:
@@ -157,15 +182,24 @@ class CollaborationApi:
             return False
         if member_id == policy.owner_id:
             raise InvalidCollaborationOperationError("Transfer ownership before leaving")
-        task = require_task(session, policy.ref)
-        check_revision(expected_revision, task.revision)
+        check_revision(expected_revision, revision_of(session, policy.ref))
         if session.grants is not None:
             for grant in session.grants.grants_for_object(policy.ref):
                 if grant.account_id == member_id:
                     session.grants.delete_grant(policy.ref, grant.membership_id)
-        save_policy_change(session, task, policy, policy.without_member(member_id))
-        if session.private_links is not None:
-            session.private_links.delete_for(policy.ref, actor_id=member_id)
+        if session.linked_access is not None:
+            for rule in session.linked_access.list_rules():
+                if rule.target == policy.ref and any(account == member_id for account, _ in rule.recipients):
+                    remaining = tuple(item for item in rule.recipients if item[0] != member_id)
+                    if remaining:
+                        session.linked_access.save_rule(replace(rule, recipients=remaining,
+                                                                revision=rule.revision + 1))
+                    else:
+                        session.linked_access.delete_rule(rule.source, rule.target)
+        after = policy.without_member(member_id)
+        if after == policy:
+            return False
+        save_access(session, policy, after, revision=expected_revision)
         return True
 
     def add_private_link(self, actor_id: str, left: ObjectRef, right: ObjectRef) -> Link:
@@ -174,7 +208,16 @@ class CollaborationApi:
 
     def remove_private_link(self, actor_id: str, left: ObjectRef, right: ObjectRef) -> bool:
         with self._store.transaction(write=True) as session:
-            return self._links(session, actor_id).remove(left, right)
+            removed = self._links(session, actor_id).remove(left, right)
+            if removed and session.linked_access is not None:
+                targets = set()
+                for rule in session.linked_access.list_rules():
+                    if rule.approved_by == actor_id and {rule.source, rule.target} == {left, right}:
+                        session.linked_access.delete_rule(rule.source, rule.target)
+                        targets.add(rule.target)
+                if targets:
+                    reconcile_access(session, affected=targets)
+            return removed
 
     def list_private_links(self, actor_id: str, ref: ObjectRef, *, kind: ObjectKind | None = None,
                            limit: int = 50, cursor: ObjectRef | None = None) -> LinkPage:

@@ -3,10 +3,14 @@ from collections.abc import Callable
 from assistant_core.application.api.collaboration_api import CollaborationApi
 from assistant_core.application.api.events_api import EventsApi
 from assistant_core.application.api.groups_api import GroupsApi
+from assistant_core.application.api.linked_access_api import LinkedAccessApi
 from assistant_core.application.api.links_api import LinksApi
 from assistant_core.application.api.notes_api import NotesApi
 from assistant_core.application.api.object_grants_api import ObjectGrantsApi
 from assistant_core.application.api.shared_tasks_api import SharedTasksApi
+from assistant_core.application.api.shared_calendars_api import SharedCalendarsApi
+from assistant_core.application.api.shared_events_api import SharedEventsApi
+from assistant_core.application.api.shared_notes_api import SharedNotesApi
 from assistant_core.application.api.tasks_api import TasksApi
 from assistant_core.application.services.task_service import TaskService
 from assistant_core.core import AssistantCore
@@ -47,11 +51,17 @@ def create_assistant_core(
         note_repository = MemoryNoteRepository()
     notes_api = NotesApi(note_repository, category_exists=category_exists)
     shared_tasks = collaboration = groups = object_grants = None
+    shared_notes = shared_events = shared_calendars = linked_access = None
     if collaboration_store is not None:
         shared_tasks = SharedTasksApi(collaboration_store, category_exists=shared_category_exists)
         collaboration = CollaborationApi(collaboration_store)
         groups = GroupsApi(collaboration_store)
         object_grants = ObjectGrantsApi(collaboration_store)
+        shared_notes = SharedNotesApi(collaboration_store, category_exists=shared_category_exists)
+        shared_events = SharedEventsApi(collaboration_store, category_exists=shared_category_exists)
+        shared_calendars = SharedCalendarsApi(collaboration_store)
+        linked_access = LinkedAccessApi(collaboration_store)
     return AssistantCore(tasks=task_api, events=event_api, notes=notes_api, links=links_api,
                          shared_tasks=shared_tasks, collaboration=collaboration,
-                         groups=groups, object_grants=object_grants)
+                         groups=groups, object_grants=object_grants, shared_notes=shared_notes,
+                         shared_events=shared_events, shared_calendars=shared_calendars, linked_access=linked_access)
